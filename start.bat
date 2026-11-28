@@ -9,11 +9,11 @@ echo Install it from https://www.python.org/downloads/ and tick "Add python.exe 
 goto wait
 
 :usepy
-py -3 server.py %*
+py -3 app\server.py %*
 goto stopped
 
 :usepython
-python server.py %*
+python app\server.py %*
 
 :stopped
 echo.

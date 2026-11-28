@@ -30,7 +30,7 @@ def wait_for(predicate, timeout=TIMEOUT):
 
 
 class WsClient:
-    def __init__(self, port, headers=None, path="/ws"):
+    def __init__(self, port, headers=None, path="/Stream_Deck/ws"):
         self.port = port
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT)
         self.buf = bytearray()
@@ -137,7 +137,10 @@ class WsTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.base_dir, True)
         self.input = self.input_backend_class()
         self.httpd = server.create_server(self.base_dir, loopback_check=self.loopback_check,
-                                          input_backend=self.input)
+                                          input_backend=self.input,
+                                          platform=server.DryRunPlatform(),
+                                          process_source=server.DryRunProcessSource(),
+                                          extractor=server.NullExtractor())
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
@@ -216,6 +219,11 @@ class DryRunInputTest(unittest.TestCase):
         backend.key("enter")
         self.assertEqual(backend.events, [("move", 1, -2), ("button", "left", True),
                                           ("scroll", 3, 4), ("text", "hi"), ("key", "enter")])
+
+    def test_combo_records_event(self):
+        backend = server.DryRunInput()
+        backend.combo((0x5B, 0x10, 0x25))
+        self.assertEqual(backend.events, [("combo", [0x5B, 0x10, 0x25])])
 
     def test_default_input_off_windows(self):
         if sys.platform != "win32":
@@ -304,6 +312,17 @@ class WindowsInputTest(unittest.TestCase):
         self.assertEqual(self.sent(), [[("key", 0x08, 0, 0), ("key", 0x08, 0, 2)],
                                        [("key", 0x0D, 0, 0), ("key", 0x0D, 0, 2)]])
 
+    def test_combo_single_call_down_in_order_up_reversed(self):
+        self.backend.combo([0x5B, 0x10, 0x25])
+        self.assertEqual(self.sent(), [[
+            ("key", 0x5B, 0, 0x0001), ("key", 0x10, 0, 0), ("key", 0x25, 0, 0x0001),
+            ("key", 0x25, 0, 0x0003), ("key", 0x10, 0, 0x0002), ("key", 0x5B, 0, 0x0003)]])
+
+    def test_combo_plain_key_has_no_extended_flag(self):
+        self.backend.combo([0x11, 0x41])
+        self.assertEqual(self.sent(), [[("key", 0x11, 0, 0), ("key", 0x41, 0, 0),
+                                        ("key", 0x41, 0, 2), ("key", 0x11, 0, 2)]])
+
 
 class HandshakeTest(WsTestCase):
     def test_handshake_ok(self):
@@ -344,10 +363,17 @@ class HandshakeTest(WsTestCase):
     def test_no_origin_allowed(self):
         self.open()
 
+    def test_old_paths_do_not_upgrade(self):
+        for path in ("/ws", "/ws/status"):
+            client = WsClient(self.port, path=path)
+            self.clients.append(client)
+            self.assertEqual(client.status, 404, path)
+            self.assertEqual(json.loads(client.body), {"ok": False, "message": "not found"})
+
     def test_plain_http_get_still_works(self):
         conn = socket.create_connection(("127.0.0.1", self.port), timeout=TIMEOUT)
         self.addCleanup(conn.close)
-        conn.sendall(b"GET /api/buttons HTTP/1.0\r\n\r\n")
+        conn.sendall(b"GET /Stream_Deck/api/buttons HTTP/1.0\r\n\r\n")
         self.assertTrue(conn.recv(100).startswith(b"HTTP/1.0 200"))
 
 
@@ -655,7 +681,10 @@ class KeepaliveTest(WsTestCase):
         self.httpd.ws_ping_interval = 0.2
 
     def test_default_interval(self):
-        base = server.create_server(self.base_dir)
+        base = server.create_server(self.base_dir, platform=server.DryRunPlatform(),
+                                    process_source=server.DryRunProcessSource(),
+                                    input_backend=server.DryRunInput(),
+                                    extractor=server.NullExtractor())
         self.addCleanup(base.server_close)
         self.assertEqual(base.ws_ping_interval, 15)
 

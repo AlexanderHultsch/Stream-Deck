@@ -10,7 +10,9 @@ import server  # noqa: E402
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     source = server.DryRunProcessSource()
-    httpd = server.create_server(root, "127.0.0.1", 0, process_source=source)
+    httpd = server.create_server(root, "127.0.0.1", 0, platform=server.DryRunPlatform(),
+                                 extractor=server.NullExtractor(),
+                                 input_backend=server.DryRunInput(), process_source=source)
     watcher = httpd.watcher
     watcher.interval = 0.3
     watcher.burst_interval = 0.1

@@ -24,7 +24,7 @@ async function waitForServer(base, proc) {
   for (let i = 0; i < 100; i++) {
     if (proc.exitCode !== null) throw new Error('server exited early with code ' + proc.exitCode);
     try {
-      const res = await fetch(base + '/api/buttons');
+      const res = await fetch(base + '/Stream_Deck/api/buttons');
       if (res.ok) return;
     } catch (e) { /* not up yet */ }
     await sleep(100);
@@ -98,7 +98,7 @@ async function run(base) {
     const portrait = await browser.newContext({ ...devices['iPhone 13'] });
     const page = await portrait.newPage();
     watch(page, problems);
-    await page.goto(base + '/');
+    await page.goto(base + '/Stream_Deck/Start');
     await page.waitForSelector('.tile');
 
     const kinds = await page.$$eval('#grid > *', (els) => els.map((el) => ({
@@ -179,7 +179,7 @@ async function run(base) {
     const landscape = await browser.newContext({ ...devices['iPhone 13 landscape'] });
     const lpage = await landscape.newPage();
     watch(lpage, problems);
-    await lpage.goto(base + '/');
+    await lpage.goto(base + '/Stream_Deck/Start');
     await lpage.waitForSelector('.tile');
     await lpage.waitForFunction(() =>
       [...document.querySelectorAll('.tile img')].every((i) => i.complete));

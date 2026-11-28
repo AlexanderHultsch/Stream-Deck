@@ -22,7 +22,7 @@ import server  # noqa: E402
 import test_ws  # noqa: E402
 
 TIMEOUT = 5
-STATUS_PATH = "/ws/status"
+STATUS_PATH = "/Stream_Deck/ws/status"
 DEFAULT_IDS = {"steam", "discord", "simhub"}
 
 
@@ -652,7 +652,9 @@ class StatusTestCase(unittest.TestCase):
         self.source = self.make_source()
         self.input = server.DryRunInput()
         self.httpd = server.create_server(self.base_dir, input_backend=self.input,
-                                          process_source=self.source)
+                                          process_source=self.source,
+                                          platform=server.DryRunPlatform(),
+                                          extractor=server.NullExtractor())
         self.watcher = self.httpd.watcher
         self.watcher.interval = 0.05
         self.watcher.burst_interval = 0.02
@@ -758,7 +760,7 @@ class StatusHandshakeTest(StatusTestCase):
         self.open()
 
     def test_sub_paths_are_not_websocket_routes(self):
-        for path in ("/ws/status/", "/ws/other", "/ws/"):
+        for path in ("/Stream_Deck/ws/status/", "/Stream_Deck/ws/other", "/Stream_Deck/ws/"):
             client = self.connect(path=path)
             self.assertEqual(client.status, 404, path)
 
@@ -770,7 +772,7 @@ class StatusConnectionLimitTest(StatusTestCase):
         extra = self.connect()
         self.assertEqual(extra.status, 503)
         self.assertEqual(json.loads(extra.body), {"ok": False, "message": "too many connections"})
-        pad = self.open(path="/ws")
+        pad = self.open(path="/Stream_Deck/ws")
         pad.send_json({"t": "key", "k": "enter"})
         pad.sync()
         self.assertEqual(self.input.events, [("key", "enter")])
@@ -790,8 +792,8 @@ class StatusConnectionLimitTest(StatusTestCase):
         self.assertEqual(status, 101)
 
     def test_input_cap_does_not_block_status(self):
-        pads = [self.open(path="/ws") for _ in range(server.WS_MAX_CONNECTIONS)]
-        self.assertEqual(self.connect(path="/ws").status, 503)
+        pads = [self.open(path="/Stream_Deck/ws") for _ in range(server.WS_MAX_CONNECTIONS)]
+        self.assertEqual(self.connect(path="/Stream_Deck/ws").status, 503)
         status = self.open()
         self.read_status(status)
         self.assertEqual(self.httpd.ws_connections, 4)
@@ -862,9 +864,9 @@ class StatusStreamTest(StatusTestCase):
 
     def test_no_work_without_status_clients(self):
         self.assertIsNone(self.watcher.thread)
-        self.post("/api/press/steam")
-        self.post("/api/press/simmotion")
-        self.open(path="/ws")
+        self.post("/Stream_Deck/api/press/steam")
+        self.post("/Stream_Deck/api/press/simmotion")
+        self.open(path="/Stream_Deck/ws")
         settle(0.3)
         self.assertIsNone(self.watcher.thread)
         self.assertEqual(self.source.calls, 0)
@@ -1120,22 +1122,22 @@ class PressKickTest(StatusTestCase):
         self.source.processes = [("steam.exe", 1)]
         with self.assertRaises(socket.timeout):
             client.read_frame(0.3)
-        self.assertEqual(self.post("/api/press/steam"),
+        self.assertEqual(self.post("/Stream_Deck/api/press/steam"),
                          (200, {"ok": True, "action": "launched", "message": "Launched Steam"}))
         self.assertEqual(self.kicks, [1])
         self.assertEqual(self.read_status(client, 3), {"steam": True})
 
     def test_failed_and_unknown_presses_do_not_kick(self):
         self.open_ready()
-        self.assertEqual(self.post("/api/press/simmotion"),
+        self.assertEqual(self.post("/Stream_Deck/api/press/simmotion"),
                          (200, {"ok": False, "action": "error",
                                 "message": "SimMotion is not configured"}))
-        self.assertEqual(self.post("/api/press/nope"),
+        self.assertEqual(self.post("/Stream_Deck/api/press/nope"),
                          (404, {"ok": False, "action": "error", "message": "unknown button"}))
         self.assertEqual(self.kicks, [])
 
     def test_press_without_subscribers_starts_nothing(self):
-        self.assertEqual(self.post("/api/press/steam")[0], 200)
+        self.assertEqual(self.post("/Stream_Deck/api/press/steam")[0], 200)
         self.assertEqual(self.kicks, [1])
         settle(0.2)
         self.assertIsNone(self.watcher.thread)
@@ -1169,7 +1171,7 @@ class NodelayTest(unittest.TestCase):
 class NodelayServerTest(StatusTestCase):
     def test_applied_to_both_websocket_routes(self):
         with mock.patch.object(server, "set_nodelay", wraps=server.set_nodelay) as spy:
-            self.open(path="/ws")
+            self.open(path="/Stream_Deck/ws")
             self.assertTrue(wait_for(lambda: spy.call_count == 1))
             self.open()
             self.assertTrue(wait_for(lambda: spy.call_count == 2))
@@ -1245,8 +1247,9 @@ class MainTest(unittest.TestCase):
         out, lower, create = self.run_main(["--port", "9000"], "win32")
         lower.assert_called_once_with()
         self.assertEqual(out.splitlines(), [
-            "Stream Deck running", "  PC:    http://localhost:9000",
-            "  Phone: http://10.0.0.5:9000",
+            "Stream Deck running", "  PC:     http://localhost:9000/Stream_Deck/Start",
+            "  Phone:  http://10.0.0.5:9000/Stream_Deck/Start",
+            "  Editor: http://localhost:9000/Stream_Deck/edit",
             "  Priority: below normal (start with --normal-priority to disable)"])
 
     def test_normal_priority_flag_skips_lowering(self):
@@ -1272,7 +1275,10 @@ class DeckServerTest(unittest.TestCase):
 
     def test_exposes_source_and_watcher_sharing_one_source(self):
         source = CountingSource()
-        httpd = server.create_server(self.base_dir, process_source=source)
+        httpd = server.create_server(self.base_dir, process_source=source,
+                                     platform=server.DryRunPlatform(),
+                                     input_backend=server.DryRunInput(),
+                                     extractor=server.NullExtractor())
         self.addCleanup(httpd.server_close)
         self.assertIs(httpd.process_source, source)
         self.assertIsInstance(httpd.watcher, server.ProcessWatcher)
@@ -1301,12 +1307,18 @@ class DeckServerTest(unittest.TestCase):
 
     def test_explicit_platform_is_kept(self):
         platform = server.DryRunPlatform()
-        httpd = server.create_server(self.base_dir, platform=platform)
+        httpd = server.create_server(self.base_dir, platform=platform,
+                                     process_source=server.DryRunProcessSource(),
+                                     input_backend=server.DryRunInput(),
+                                     extractor=server.NullExtractor())
         self.addCleanup(httpd.server_close)
         self.assertIs(httpd.platform, platform)
 
     def test_server_close_stops_the_watcher(self):
-        httpd = server.create_server(self.base_dir, process_source=CountingSource())
+        httpd = server.create_server(self.base_dir, process_source=CountingSource(),
+                                     platform=server.DryRunPlatform(),
+                                     input_backend=server.DryRunInput(),
+                                     extractor=server.NullExtractor())
         httpd.watcher.subscribe(Recorder())
         thread = httpd.watcher.thread
         self.assertTrue(thread.is_alive())

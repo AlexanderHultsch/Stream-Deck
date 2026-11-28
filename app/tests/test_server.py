@@ -22,13 +22,21 @@ def padded(items):
     return list(items) + [None] * (server.SLOTS - len(items))
 
 
+def create_dry_server(base_dir, **kwargs):
+    kwargs.setdefault("platform", server.DryRunPlatform())
+    kwargs.setdefault("process_source", server.DryRunProcessSource())
+    kwargs.setdefault("input_backend", server.DryRunInput())
+    kwargs.setdefault("extractor", server.NullExtractor())
+    return server.create_server(base_dir, **kwargs)
+
+
 class ServerTestCase(unittest.TestCase):
     loopback_check = staticmethod(server.is_loopback)
 
     def setUp(self):
         self.base_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.base_dir, True)
-        self.httpd = server.create_server(self.base_dir, loopback_check=self.loopback_check)
+        self.httpd = create_dry_server(self.base_dir, loopback_check=self.loopback_check)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
@@ -57,7 +65,7 @@ class ServerTestCase(unittest.TestCase):
         return status, json.loads(raw.decode("utf-8"))
 
     def put(self, buttons):
-        return self.json_request("PUT", "/api/buttons", {"buttons": buttons})
+        return self.json_request("PUT", "/Stream_Deck/api/buttons", {"buttons": buttons})
 
     def saved_config(self):
         with open(os.path.join(self.base_dir, "buttons.json"), encoding="utf-8") as f:
@@ -65,6 +73,12 @@ class ServerTestCase(unittest.TestCase):
 
     def write_file(self, name, content):
         with open(os.path.join(self.base_dir, name), "w", encoding="utf-8") as f:
+            f.write(content)
+
+    def write_web_file(self, name, content):
+        web_dir = os.path.join(self.base_dir, "web")
+        os.makedirs(web_dir, exist_ok=True)
+        with open(os.path.join(web_dir, name), "w", encoding="utf-8") as f:
             f.write(content)
 
 
@@ -80,7 +94,7 @@ class IsLoopbackTest(unittest.TestCase):
 
 class ConfigTest(ServerTestCase):
     def test_defaults_created_and_served(self):
-        status, data = self.json_request("GET", "/api/buttons")
+        status, data = self.json_request("GET", "/Stream_Deck/api/buttons")
         self.assertEqual(status, 200)
         self.assertEqual(list(data), ["buttons"])
         self.assertEqual(len(data["buttons"]), 8)
@@ -110,17 +124,17 @@ class ConfigTest(ServerTestCase):
     def test_existing_config_not_overwritten(self):
         self.stop_server()
         self.write_file("buttons.json", json.dumps({"port": 9000, "buttons": []}))
-        self.httpd = server.create_server(self.base_dir)
+        self.httpd = create_dry_server(self.base_dir)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
-        status, data = self.json_request("GET", "/api/buttons")
+        status, data = self.json_request("GET", "/Stream_Deck/api/buttons")
         self.assertEqual((status, data), (200, {"buttons": [None] * 8}))
 
     def restart_with(self, config):
         self.stop_server()
         self.write_file("buttons.json", json.dumps(config))
-        self.httpd = server.create_server(self.base_dir)
+        self.httpd = create_dry_server(self.base_dir)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
@@ -128,7 +142,7 @@ class ConfigTest(ServerTestCase):
     def test_short_stored_file_padded_with_nulls(self):
         stored = [button("A", id="a"), None, button("B", id="b")]
         self.restart_with({"port": 9000, "buttons": stored})
-        status, data = self.json_request("GET", "/api/buttons")
+        status, data = self.json_request("GET", "/Stream_Deck/api/buttons")
         self.assertEqual(status, 200)
         self.assertEqual(data["buttons"], padded(stored))
         self.assertEqual(self.saved_config()["buttons"], stored)
@@ -136,7 +150,7 @@ class ConfigTest(ServerTestCase):
     def test_long_stored_file_truncated_to_slots(self):
         stored = [button("B%d" % i, id="b%d" % i) for i in range(10)]
         self.restart_with({"port": 9000, "buttons": stored})
-        status, data = self.json_request("GET", "/api/buttons")
+        status, data = self.json_request("GET", "/Stream_Deck/api/buttons")
         self.assertEqual(status, 200)
         self.assertEqual(data["buttons"], stored[:8])
 
@@ -155,7 +169,7 @@ class PutTest(ServerTestCase):
         config = self.saved_config()
         self.assertEqual(config["port"], 9123)
         self.assertEqual(config["buttons"], data["buttons"])
-        status, got = self.json_request("GET", "/api/buttons")
+        status, got = self.json_request("GET", "/Stream_Deck/api/buttons")
         self.assertEqual(got["buttons"], data["buttons"])
 
     def test_put_leaves_no_temp_files(self):
@@ -180,7 +194,7 @@ class PutTest(ServerTestCase):
         positions = [b["id"] if b else None for b in data["buttons"]]
         self.assertEqual(positions, ["a", None, None, "d", None, "f", None, None])
         self.assertEqual(self.saved_config()["buttons"], data["buttons"])
-        status, got = self.json_request("GET", "/api/buttons")
+        status, got = self.json_request("GET", "/Stream_Deck/api/buttons")
         self.assertEqual(got["buttons"], data["buttons"])
         status, data = self.put(got["buttons"])
         self.assertEqual(status, 200)
@@ -195,7 +209,7 @@ class PutTest(ServerTestCase):
 
     def assert_rejected(self, body):
         before = self.saved_config()
-        status, data = self.json_request("PUT", "/api/buttons", body)
+        status, data = self.json_request("PUT", "/Stream_Deck/api/buttons", body)
         self.assertEqual(status, 400)
         self.assertFalse(data["ok"])
         self.assertTrue(data["message"])
@@ -203,6 +217,50 @@ class PutTest(ServerTestCase):
 
     def test_bad_window(self):
         self.assert_rejected({"buttons": [button("A", window="huge")]})
+
+    def test_keys_button_round_trip_normalised(self):
+        sent = [button("Move", id="move", process="Game.exe", action="keys",
+                       keys="Win + Shift + Left")]
+        status, data = self.put(sent)
+        self.assertEqual(status, 200)
+        expected = padded([{
+            "id": "move", "name": "Move", "target": "", "process": "Game.exe",
+            "window": "normal", "ifRunning": "focus", "action": "keys",
+            "keys": "win+shift+left"}])
+        self.assertEqual(data["buttons"], expected)
+        self.assertEqual(self.saved_config()["buttons"], expected)
+        status, again = self.put(data["buttons"])
+        self.assertEqual((status, again["buttons"]), (200, expected))
+
+    def test_explicit_launch_action_is_not_serialised(self):
+        status, data = self.put([button("A", id="a", target="a://", action="launch",
+                                        keys="win+left")])
+        self.assertEqual(status, 200)
+        self.assertEqual(data["buttons"], padded([{
+            "id": "a", "name": "A", "target": "a://", "process": "",
+            "window": "normal", "ifRunning": "focus"}]))
+
+    def test_unknown_action(self):
+        for action in ("run", "", None, 5):
+            self.assert_rejected({"buttons": [button("A", action=action)]})
+
+    def test_invalid_keys_combos(self):
+        for combo in ("", "win+shift", "left+win", "win+win+left", "win+foo", "a+b", 5, None):
+            self.assert_rejected({"buttons": [button("A", process="g.exe", action="keys",
+                                                     keys=combo)]})
+
+    def test_keys_button_without_keys_field(self):
+        self.assert_rejected({"buttons": [button("A", process="g.exe", action="keys")]})
+
+    def test_keys_button_needs_process(self):
+        self.assert_rejected({"buttons": [button("A", action="keys", keys="win+left")]})
+
+    def test_keys_button_derives_process_from_target(self):
+        status, data = self.put([button("A", id="a", target="C:\\x\\Game.exe", action="keys",
+                                        keys="win+left")])
+        self.assertEqual(status, 200)
+        self.assertEqual(data["buttons"][0]["process"], "Game.exe")
+        self.assertEqual(data["buttons"][0]["keys"], "win+left")
 
     def test_bad_if_running(self):
         self.assert_rejected({"buttons": [button("A", ifRunning="always")]})
@@ -302,58 +360,67 @@ class RemoteClientTest(ServerTestCase):
         self.assertEqual(self.saved_config(), before)
 
     def test_edit_forbidden(self):
-        self.write_file("edit.html", "<html>edit</html>")
-        status, data = self.json_request("GET", "/edit")
+        self.write_web_file("edit.html", "<html>edit</html>")
+        status, data = self.json_request("GET", "/Stream_Deck/edit")
         self.assertEqual(status, 403)
         self.assertEqual(data, {"ok": False, "message": "forbidden"})
 
     def test_get_buttons_allowed(self):
-        status, data = self.json_request("GET", "/api/buttons")
+        status, data = self.json_request("GET", "/Stream_Deck/api/buttons")
         self.assertEqual(status, 200)
         self.assertEqual(len(data["buttons"]), 8)
 
     def test_press_allowed(self):
-        status, data = self.json_request("POST", "/api/press/steam")
+        status, data = self.json_request("POST", "/Stream_Deck/api/press/steam")
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
 
 
 class LoopbackClientTest(ServerTestCase):
     def test_edit_served_to_loopback(self):
-        self.write_file("edit.html", "<html>edit</html>")
-        status, ctype, body = self.request("GET", "/edit")
+        self.write_web_file("edit.html", "<html>edit</html>")
+        status, ctype, body = self.request("GET", "/Stream_Deck/edit")
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html; charset=utf-8")
         self.assertEqual(body, b"<html>edit</html>")
 
     def test_edit_missing_is_404(self):
-        status, _, _ = self.request("GET", "/edit")
+        status, _, _ = self.request("GET", "/Stream_Deck/edit")
         self.assertEqual(status, 404)
 
 
 class PressTest(ServerTestCase):
     def test_known_id(self):
-        status, data = self.json_request("POST", "/api/press/steam")
+        status, data = self.json_request("POST", "/Stream_Deck/api/press/steam")
         self.assertEqual(status, 200)
         self.assertEqual(data, {"ok": True, "action": "launched", "message": "Launched Steam"})
 
+    def test_keys_button_not_running_is_skipped(self):
+        self.put([button("Move", id="move", process="Game.exe", action="keys",
+                         keys="win+shift+left")])
+        status, data = self.json_request("POST", "/Stream_Deck/api/press/move")
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"ok": True, "action": "skipped",
+                                "message": "Game.exe is not running"})
+        self.assertEqual(self.httpd.input_backend.events, [])
+
     def test_unknown_id(self):
-        status, data = self.json_request("POST", "/api/press/nope")
+        status, data = self.json_request("POST", "/Stream_Deck/api/press/nope")
         self.assertEqual(status, 404)
         self.assertEqual(data, {"ok": False, "action": "error", "message": "unknown button"})
 
     def test_known_id_with_null_slots_around(self):
         self.put([None, button("Alpha", id="alpha", target="a://"), None, None,
                   button("Beta", id="beta", target="b://")])
-        status, data = self.json_request("POST", "/api/press/beta")
+        status, data = self.json_request("POST", "/Stream_Deck/api/press/beta")
         self.assertEqual(status, 200)
         self.assertEqual(data, {"ok": True, "action": "launched", "message": "Launched Beta"})
-        status, data = self.json_request("POST", "/api/press/alpha")
+        status, data = self.json_request("POST", "/Stream_Deck/api/press/alpha")
         self.assertEqual((status, data["ok"]), (200, True))
 
     def test_unknown_id_with_null_slots(self):
         self.put([None, button("Alpha", id="alpha"), None])
-        status, data = self.json_request("POST", "/api/press/nope")
+        status, data = self.json_request("POST", "/Stream_Deck/api/press/nope")
         self.assertEqual(status, 404)
         self.assertEqual(data, {"ok": False, "action": "error", "message": "unknown button"})
 
@@ -362,8 +429,21 @@ class StaticTest(ServerTestCase):
     def test_server_and_config_not_served(self):
         self.write_file("server.py", "print('secret')")
         self.write_file("SPEC.md", "# spec")
-        for path in ("/server.py", "/buttons.json", "/SPEC.md", "/tests", "/../server.py",
-                     "/%2e%2e/server.py"):
+        for path in ("/Stream_Deck/server.py", "/Stream_Deck/buttons.json", "/Stream_Deck/SPEC.md",
+                     "/Stream_Deck/tests", "/Stream_Deck/../server.py",
+                     "/Stream_Deck/%2e%2e/server.py"):
+            status, _, _ = self.request("GET", path)
+            self.assertEqual(status, 404, path)
+
+    def test_page_file_outside_web_dir_not_served(self):
+        self.write_file("style.css", "body{}")
+        status, _, _ = self.request("GET", "/Stream_Deck/style.css")
+        self.assertEqual(status, 404)
+
+    def test_non_whitelisted_file_in_web_dir_not_served(self):
+        self.write_web_file("server.py", "print('secret')")
+        self.write_web_file("buttons.json", "{}")
+        for path in ("/Stream_Deck/server.py", "/Stream_Deck/buttons.json"):
             status, _, _ = self.request("GET", path)
             self.assertEqual(status, 404, path)
 
@@ -377,8 +457,8 @@ class StaticTest(ServerTestCase):
             "manifest.webmanifest": "application/manifest+json",
         }
         for name, ctype in expected.items():
-            self.write_file(name, "content of " + name)
-            status, got_type, body = self.request("GET", "/" + name)
+            self.write_web_file(name, "content of " + name)
+            status, got_type, body = self.request("GET", "/Stream_Deck/" + name)
             self.assertEqual(status, 200, name)
             self.assertEqual(got_type, ctype, name)
             self.assertEqual(body, ("content of " + name).encode("utf-8"))
@@ -386,22 +466,55 @@ class StaticTest(ServerTestCase):
     def test_missing_whitelisted_file_is_404(self):
         for name in ("style.css", "app.js", "edit.js", "trackpad.js", "status.js",
                      "manifest.webmanifest", "index.html"):
-            status, _, _ = self.request("GET", "/" + name)
+            status, _, _ = self.request("GET", "/Stream_Deck/" + name)
             self.assertEqual(status, 404, name)
-        status, _, _ = self.request("GET", "/")
+        status, _, _ = self.request("GET", "/Stream_Deck/Start")
         self.assertEqual(status, 404)
 
-    def test_root_serves_index(self):
-        self.write_file("index.html", "<html>home</html>")
-        status, ctype, body = self.request("GET", "/")
+    def test_start_serves_index(self):
+        self.write_web_file("index.html", "<html>home</html>")
+        status, ctype, body = self.request("GET", "/Stream_Deck/Start")
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "text/html; charset=utf-8")
         self.assertEqual(body, b"<html>home</html>")
 
     def test_query_string_ignored(self):
-        self.write_file("style.css", "body{}")
-        status, ctype, _ = self.request("GET", "/style.css?v=2")
+        self.write_web_file("style.css", "body{}")
+        status, ctype, _ = self.request("GET", "/Stream_Deck/style.css?v=2")
         self.assertEqual((status, ctype), (200, "text/css"))
+
+
+class OldPathsTest(ServerTestCase):
+    def write_pages(self):
+        self.write_web_file("index.html", "<html>home</html>")
+        self.write_web_file("edit.html", "<html>edit</html>")
+        self.write_web_file("style.css", "body{}")
+
+    def test_old_get_paths_are_404(self):
+        self.write_pages()
+        for path in ("/", "/edit", "/api/buttons", "/api/icon/steam", "/style.css",
+                     "/icon-192.png"):
+            status, _, _ = self.request("GET", path)
+            self.assertEqual(status, 404, path)
+
+    def test_prefix_without_route_is_404(self):
+        self.write_pages()
+        for path in ("/Stream_Deck", "/Stream_Deck/", "/Stream_Deck/Start/", "/Stream_Deck/start",
+                     "/stream_deck/Start", "/STREAM_DECK/Start"):
+            status, _, _ = self.request("GET", path)
+            self.assertEqual(status, 404, path)
+
+    def test_old_put_is_404_and_config_unchanged(self):
+        before = self.saved_config()
+        status, data = self.json_request("PUT", "/api/buttons", {"buttons": [button("A", id="a")]})
+        self.assertEqual(status, 404)
+        self.assertEqual(data, {"ok": False, "message": "not found"})
+        self.assertEqual(self.saved_config(), before)
+
+    def test_old_press_is_404(self):
+        status, data = self.json_request("POST", "/api/press/steam")
+        self.assertEqual(status, 404)
+        self.assertEqual(data, {"ok": False, "message": "not found"})
 
 
 if __name__ == "__main__":

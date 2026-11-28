@@ -34,7 +34,7 @@
     void tile.offsetWidth;
     tile.classList.add("flash");
     if (navigator.vibrate) navigator.vibrate(30);
-    fetch("/api/press/" + encodeURIComponent(id), { method: "POST" })
+    fetch("/Stream_Deck/api/press/" + encodeURIComponent(id), { method: "POST" })
       .then(function (res) { return res.json(); })
       .then(function (data) {
         showToast(String(data.message), data.ok === true);
@@ -57,7 +57,7 @@
     tile.dataset.id = button.id;
     tile.setAttribute("aria-label", button.name);
     var img = document.createElement("img");
-    img.src = "/api/icon/" + encodeURIComponent(button.id);
+    img.src = "/Stream_Deck/api/icon/" + encodeURIComponent(button.id);
     img.alt = "";
     img.draggable = false;
     var label = document.createElement("span");
@@ -92,7 +92,7 @@
 
   function load() {
     var token = ++loadToken;
-    fetch("/api/buttons", { cache: "no-store" })
+    fetch("/Stream_Deck/api/buttons", { cache: "no-store" })
       .then(function (res) {
         if (!res.ok) throw new Error("bad status");
         return res.json();

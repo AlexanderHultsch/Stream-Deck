@@ -1,0 +1,57 @@
+{
+  "port": 8765,
+  "buttons": [
+    {
+      "id": "acevo",
+      "name": "AC EVO",
+      "target": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Assetto Corsa EVO\\AssettoCorsaEVO.exe",
+      "process": "AssettoCorsaEVO.exe",
+      "window": "normal",
+      "ifRunning": "focus"
+    },
+    {
+      "id": "simhub",
+      "name": "SimHub",
+      "target": "C:\\Program Files (x86)\\SimHub\\SimHubWPF.exe",
+      "process": "SimHubWPF.exe",
+      "window": "normal",
+      "ifRunning": "focus"
+    },
+    {
+      "id": "simagic",
+      "name": "Simagic",
+      "target": "C:\\Program Files (x86)\\Simagic\\Daemon\\simdaemon.exe",
+      "process": "simdaemon.exe",
+      "window": "normal",
+      "ifRunning": "focus"
+    },
+    {
+      "id": "steam",
+      "name": "Steam",
+      "target": "C:\\Program Files (x86)\\Steam\\steam.exe",
+      "process": "steam.exe",
+      "window": "normal",
+      "ifRunning": "focus"
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "target": "C:\\Users\\alexa\\AppData\\Local\\Discord\\Discord.exe",
+      "process": "Discord.exe",
+      "window": "normal",
+      "ifRunning": "focus"
+    },
+    {
+      "id": "acevo-left",
+      "name": "AC EVO left",
+      "target": "",
+      "process": "AssettoCorsaEVO.exe",
+      "window": "normal",
+      "ifRunning": "focus",
+      "action": "keys",
+      "keys": "win+shift+left"
+    },
+    null,
+    null
+  ]
+}

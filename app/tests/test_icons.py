@@ -245,7 +245,10 @@ class IconEndpointTest(unittest.TestCase):
 
     def start(self, loopback_check):
         self.httpd = server.create_server(self.base_dir, loopback_check=loopback_check,
-                                          extractor=self.extractor)
+                                          extractor=self.extractor,
+                                          platform=server.DryRunPlatform(),
+                                          process_source=server.DryRunProcessSource(),
+                                          input_backend=server.DryRunInput())
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
@@ -266,7 +269,7 @@ class IconEndpointTest(unittest.TestCase):
             conn.close()
 
     def test_icon_served(self):
-        status, resp, body = self.get("/api/icon/steam")
+        status, resp, body = self.get("/Stream_Deck/api/icon/steam")
         self.assertEqual(status, 200)
         self.assertEqual(resp.getheader("Content-Type"), "image/png")
         self.assertEqual(resp.getheader("Cache-Control"), "no-cache")
@@ -280,36 +283,36 @@ class IconEndpointTest(unittest.TestCase):
         with open(os.path.join(self.base_dir, "buttons.json"), "w", encoding="utf-8") as f:
             json.dump({"port": 8765, "buttons": [None, steam, None, None, discord]}, f)
         for bid in ("discord", "steam"):
-            status, resp, body = self.get("/api/icon/" + bid)
+            status, resp, body = self.get("/Stream_Deck/api/icon/" + bid)
             self.assertEqual((status, body[:8]), (200, SIGNATURE), bid)
-        status, resp, body = self.get("/api/icon/nope")
+        status, resp, body = self.get("/Stream_Deck/api/icon/nope")
         self.assertEqual(status, 404)
 
     def test_logo_override_served(self):
         os.makedirs(os.path.join(self.base_dir, "logos"))
         with open(os.path.join(self.base_dir, "logos", "steam.svg"), "wb") as f:
             f.write(b"<svg/>")
-        status, resp, body = self.get("/api/icon/steam")
+        status, resp, body = self.get("/Stream_Deck/api/icon/steam")
         self.assertEqual((status, resp.getheader("Content-Type"), body),
                          (200, "image/svg+xml", b"<svg/>"))
         self.assertEqual(self.extractor.targets, [])
 
     def test_fallback_served_when_extractor_fails(self):
         self.extractor.error = RuntimeError("boom")
-        status, resp, body = self.get("/api/icon/discord")
+        status, resp, body = self.get("/Stream_Deck/api/icon/discord")
         self.assertEqual(status, 200)
         self.assertEqual(body, server.fallback_png("discord"))
 
     def test_served_to_remote_client(self):
         self.stop_server()
         self.start(lambda ip: False)
-        status, resp, body = self.get("/api/icon/steam")
+        status, resp, body = self.get("/Stream_Deck/api/icon/steam")
         self.assertEqual(status, 200)
         self.assertEqual(body[:8], SIGNATURE)
 
     def test_deck_icons_served(self):
-        for path, size in (("/apple-touch-icon.png", 180), ("/icon-192.png", 192),
-                           ("/icon-512.png", 512)):
+        for path, size in (("/Stream_Deck/apple-touch-icon.png", 180), ("/Stream_Deck/icon-192.png", 192),
+                           ("/Stream_Deck/icon-512.png", 512)):
             status, resp, body = self.get(path)
             self.assertEqual(status, 200, path)
             self.assertEqual(resp.getheader("Content-Type"), "image/png", path)
@@ -321,23 +324,23 @@ class IconEndpointTest(unittest.TestCase):
     def test_deck_icons_served_to_remote_client(self):
         self.stop_server()
         self.start(lambda ip: False)
-        status, resp, body = self.get("/icon-192.png")
+        status, resp, body = self.get("/Stream_Deck/icon-192.png")
         self.assertEqual((status, body[:8]), (200, SIGNATURE))
 
     def test_other_icon_sizes_not_served(self):
-        for path in ("/icon-256.png", "/icon-192.png/x", "/apple-touch-icon-precomposed.png"):
+        for path in ("/Stream_Deck/icon-256.png", "/Stream_Deck/icon-192.png/x", "/Stream_Deck/apple-touch-icon-precomposed.png"):
             status, resp, body = self.get(path)
             self.assertEqual(status, 404, path)
 
     def test_unknown_id(self):
-        status, resp, body = self.get("/api/icon/nope")
+        status, resp, body = self.get("/Stream_Deck/api/icon/nope")
         self.assertEqual(status, 404)
         self.assertEqual(json.loads(body.decode("utf-8")),
                          {"ok": False, "message": "unknown button"})
 
     def test_path_tricks_are_unknown_buttons(self):
-        for path in ("/api/icon/..%2f..%2fserver.py", "/api/icon/../server.py",
-                     "/api/icon/..%5c..%5cserver.py", "/api/icon/", "/api/icon/steam%2f..%2f"):
+        for path in ("/Stream_Deck/api/icon/..%2f..%2fserver.py", "/Stream_Deck/api/icon/../server.py",
+                     "/Stream_Deck/api/icon/..%5c..%5cserver.py", "/Stream_Deck/api/icon/", "/Stream_Deck/api/icon/steam%2f..%2f"):
             status, resp, body = self.get(path)
             self.assertEqual(status, 404, path)
             self.assertEqual(json.loads(body.decode("utf-8"))["ok"], False, path)

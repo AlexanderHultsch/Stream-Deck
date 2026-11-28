@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 const SHOT_DIR = process.env.SHOT_DIR || os.tmpdir();
-const COPY_FILES = ['server.py', 'index.html', 'edit.html', 'app.js', 'edit.js', 'trackpad.js',
+const COPY_FILES = ['index.html', 'edit.html', 'app.js', 'edit.js', 'trackpad.js',
   'status.js', 'style.css', 'manifest.webmanifest'];
 
 function freePort() {
@@ -27,7 +27,7 @@ async function waitForServer(base, proc) {
   for (let i = 0; i < 100; i++) {
     if (proc.exitCode !== null) throw new Error('server exited early with code ' + proc.exitCode);
     try {
-      const res = await fetch(base + '/api/buttons');
+      const res = await fetch(base + '/Stream_Deck/api/buttons');
       if (res.ok) return;
     } catch (e) { /* not up yet */ }
     await sleep(100);
@@ -41,7 +41,7 @@ function check(name, condition, detail) {
 }
 
 async function apiButtons(base) {
-  const res = await fetch(base + '/api/buttons');
+  const res = await fetch(base + '/Stream_Deck/api/buttons');
   return (await res.json()).buttons;
 }
 
@@ -88,7 +88,7 @@ async function run(base) {
       }
     });
 
-    await page.goto(base + '/edit');
+    await page.goto(base + '/Stream_Deck/edit');
     await page.waitForSelector('.card');
 
     // 1
@@ -246,7 +246,7 @@ async function run(base) {
 
     const phone = await context.newPage();
     phone.on('pageerror', (err) => problems.push('page error: ' + err.message));
-    await phone.goto(base + '/');
+    await phone.goto(base + '/Stream_Deck/Start');
     await phone.waitForSelector('.tile');
     const labels = await phone.$$eval('.tile .label', (list) => list.map((l) => l.textContent));
     check('phone page shows a tile labelled "Steam X"', labels.includes('Steam X'),
@@ -278,7 +278,11 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'streamdeck-edit-'));
   let proc = null;
   try {
-    for (const file of COPY_FILES) fs.copyFileSync(path.join(ROOT, file), path.join(dir, file));
+    fs.copyFileSync(path.join(ROOT, 'server.py'), path.join(dir, 'server.py'));
+    fs.mkdirSync(path.join(dir, 'web'));
+    for (const file of COPY_FILES) {
+      fs.copyFileSync(path.join(ROOT, 'web', file), path.join(dir, 'web', file));
+    }
     const port = await freePort();
     const base = 'http://127.0.0.1:' + port;
     proc = spawn('python3', ['server.py', '--port', String(port)], {

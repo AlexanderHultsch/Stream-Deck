@@ -22,6 +22,8 @@ MAX_DRAIN = 1024 * 1024
 SLOTS = 8
 MAX_NAME = 40
 CONFIG_NAME = "buttons.json"
+WEB_DIR_NAME = "web"
+URL_PREFIX = "/Stream_Deck"
 SLUG_RE = re.compile(r"^[a-z0-9-]+$")
 WINDOWS = ("normal", "minimized", "maximized")
 IF_RUNNING = ("focus", "new", "nothing")
@@ -52,6 +54,9 @@ WS_KEYS = ("backspace", "enter")
 MAX_MOVE = 500
 MAX_SCROLL = 400
 MAX_TEXT = 64
+ACTIONS = ("launch", "keys")
+FOREGROUND_POLLS = 10
+FOREGROUND_POLL_INTERVAL = 0.05
 WHEEL_STEP = 3
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
@@ -62,10 +67,18 @@ MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_WHEEL = 0x0800
 MOUSEEVENTF_HWHEEL = 0x1000
+KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 VK_BACK = 0x08
 VK_RETURN = 0x0D
+KEY_MODIFIERS = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B}
+KEY_NAMES = {"left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "enter": 0x0D,
+             "tab": 0x09, "esc": 0x1B, "space": 0x20}
+KEY_NAMES.update({chr(c): c - 32 for c in range(ord("a"), ord("z") + 1)})
+KEY_NAMES.update({chr(c): c for c in range(ord("0"), ord("9") + 1)})
+KEY_NAMES.update({"f%d" % n: 0x6F + n for n in range(1, 13)})
+EXTENDED_VKS = (0x25, 0x26, 0x27, 0x28, 0x5B)
 
 STATIC_TYPES = {
     "index.html": "text/html; charset=utf-8",
@@ -192,6 +205,25 @@ def choice_field(item, key, allowed):
     return value
 
 
+def parse_keys(combo):
+    error = ValidationError("keys must be like win+shift+left")
+    if not isinstance(combo, str):
+        raise error
+    tokens = [token.strip().lower() for token in combo.split("+")]
+    if not all(tokens) or tokens[-1] not in KEY_NAMES:
+        raise error
+    modifiers = tokens[:-1]
+    if len(set(modifiers)) != len(modifiers) or any(m not in KEY_MODIFIERS for m in modifiers):
+        raise error
+    vks = [KEY_MODIFIERS[m] for m in modifiers] + [KEY_NAMES[tokens[-1]]]
+    return "+".join(tokens), vks
+
+
+def pretty_keys(normalized):
+    return "+".join(token.upper() if len(token) == 1 or re.match(r"^f\d+$", token)
+                    else token.capitalize() for token in normalized.split("+"))
+
+
 def validate_buttons(buttons):
     if not isinstance(buttons, list):
         raise ValidationError("buttons must be a list")
@@ -224,14 +256,22 @@ def validate_buttons(buttons):
             used.add(bid)
         target = text_field(item, "target")
         process = text_field(item, "process") or derive_process(target)
-        result.append({
+        validated = {
             "id": bid,
             "name": name,
             "target": target,
             "process": process,
             "window": choice_field(item, "window", WINDOWS),
             "ifRunning": choice_field(item, "ifRunning", IF_RUNNING),
-        })
+        }
+        if item.get("action", "launch") not in ACTIONS:
+            raise ValidationError("action must be one of: %s" % ", ".join(ACTIONS))
+        if item.get("action", "launch") == "keys":
+            if not process:
+                raise ValidationError("process must not be empty for keys buttons")
+            validated["action"] = "keys"
+            validated["keys"] = parse_keys(text_field(item, "keys"))[0]
+        result.append(validated)
     return pad_slots(result)
 
 
@@ -420,6 +460,9 @@ class DryRunPlatform:
     def focus(self, process):
         return False
 
+    def foreground_is(self, process):
+        return False
+
     def launch(self, target, window):
         self.launched.append((target, window))
 
@@ -487,6 +530,24 @@ class WindowsPlatform:
         user32.keybd_event(0x12, 0, 2, 0)
         return True
 
+    def foreground_is(self, process):
+        import ctypes
+        from ctypes import wintypes
+        pids = self.pids(process)
+        if not pids:
+            return False
+        user32 = ctypes.WinDLL("user32")
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value in pids
+
     def launch(self, target, window):
         if is_uri(target) or not target.lower().endswith(".exe"):
             os.startfile(target)
@@ -524,6 +585,9 @@ class DryRunInput:
 
     def key(self, name):
         self.events.append(("key", name))
+
+    def combo(self, vks):
+        self.events.append(("combo", list(vks)))
 
 
 class WindowsInput:
@@ -621,6 +685,14 @@ class WindowsInput:
     def key(self, name):
         vk = self.KEY_CODES[name]
         self.send([("key", vk, 0, 0), ("key", vk, 0, KEYEVENTF_KEYUP)])
+
+    def combo(self, vks):
+        def flags(vk, base):
+            return base | KEYEVENTF_EXTENDEDKEY if vk in EXTENDED_VKS else base
+
+        events = [("key", vk, 0, flags(vk, 0)) for vk in vks]
+        events += [("key", vk, 0, flags(vk, KEYEVENTF_KEYUP)) for vk in reversed(vks)]
+        self.send(events)
 
 
 def default_input():
@@ -1070,7 +1142,38 @@ def launch_result(button, platform):
     return {"ok": True, "action": "launched", "message": "Launched " + name}
 
 
-def press_button(button, platform):
+def keys_result(button, platform, input_backend):
+    name = button["name"]
+    process = button.get("process", "")
+    try:
+        normalized, vks = parse_keys(button.get("keys"))
+    except ValidationError as e:
+        return {"ok": False, "action": "error", "message": "%s: %s" % (name, e)}
+    try:
+        if not platform.is_running(process):
+            return {"ok": True, "action": "skipped", "message": "%s is not running" % process}
+        if not platform.focus(process):
+            return {"ok": False, "action": "error",
+                    "message": "No window found for %s" % process}
+        for attempt in range(FOREGROUND_POLLS):
+            if platform.foreground_is(process):
+                break
+            if attempt < FOREGROUND_POLLS - 1:
+                time.sleep(FOREGROUND_POLL_INTERVAL)
+        else:
+            return {"ok": False, "action": "error",
+                    "message": "Could not bring %s to the front" % process}
+        input_backend.combo(vks)
+    except OSError as e:
+        return {"ok": False, "action": "error",
+                "message": "Could not send keys to %s: %s" % (name, e)}
+    return {"ok": True, "action": "keys",
+            "message": "Sent %s to %s" % (pretty_keys(normalized), process)}
+
+
+def press_button(button, platform, input_backend=None):
+    if button.get("action") == "keys":
+        return keys_result(button, platform, input_backend)
     name = button["name"]
     if not button.get("target"):
         return {"ok": False, "action": "error", "message": "%s is not configured" % name}
@@ -1138,6 +1241,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        if not path.startswith(URL_PREFIX + "/"):
+            self.send_error_json(404, "not found")
+            return
+        path = path[len(URL_PREFIX):]
         prefix = "/api/icon/"
         if path == "/api/buttons":
             self.get_buttons()
@@ -1149,7 +1256,7 @@ class Handler(BaseHTTPRequestHandler):
             self.websocket("input")
         elif path == "/ws/status":
             self.websocket("status")
-        elif path == "/":
+        elif path == "/Start":
             self.send_static("index.html")
         elif path == "/edit":
             if self.is_local():
@@ -1160,7 +1267,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_static(path.lstrip("/"))
 
     def do_PUT(self):
-        if urlsplit(self.path).path != "/api/buttons":
+        if urlsplit(self.path).path != URL_PREFIX + "/api/buttons":
             self.send_error_json(404, "not found")
         elif not self.is_local():
             self.send_error_json(403, "forbidden")
@@ -1169,7 +1276,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        prefix = "/api/press/"
+        prefix = URL_PREFIX + "/api/press/"
         if path.startswith(prefix):
             self.press(path[len(prefix):])
         else:
@@ -1177,7 +1284,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_static(self, name):
         content_type = STATIC_TYPES.get(name)
-        file_path = os.path.join(self.server.base_dir, name)
+        file_path = os.path.join(self.server.base_dir, WEB_DIR_NAME, name)
         if content_type is None or not os.path.isfile(file_path):
             self.send_error_json(404, "not found")
             return
@@ -1254,7 +1361,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         for button in buttons:
             if button is not None and button.get("id") == button_id:
-                result = press_button(button, self.server.platform)
+                result = press_button(button, self.server.platform, self.server.input_backend)
                 if result["ok"]:
                     self.server.watcher.kick()
                 self.send_json(200, result)
@@ -1460,8 +1567,9 @@ def main():
     port = args.port or read_config(base_dir).get("port", DEFAULT_PORT)
     server = create_server(base_dir, "0.0.0.0", port)
     print("Stream Deck running")
-    print("  PC:    http://localhost:%d" % port)
-    print("  Phone: http://%s:%d" % (lan_ip(), port))
+    print("  PC:     http://localhost:%d%s/Start" % (port, URL_PREFIX))
+    print("  Phone:  http://%s:%d%s/Start" % (lan_ip(), port, URL_PREFIX))
+    print("  Editor: http://localhost:%d%s/edit" % (port, URL_PREFIX))
     if sys.platform == "win32" and not args.normal_priority and lower_priority():
         print("  Priority: below normal (start with --normal-priority to disable)")
     try:

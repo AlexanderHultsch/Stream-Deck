@@ -32,7 +32,7 @@
   /* ---------- websocket ---------- */
 
   function wsUrl() {
-    return (location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws";
+    return (location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/Stream_Deck/ws";
   }
 
   function send(msg) {

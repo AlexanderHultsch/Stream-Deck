@@ -61,7 +61,7 @@
   /* ---------- websocket ---------- */
 
   function wsUrl() {
-    return (location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/ws/status";
+    return (location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + "/Stream_Deck/ws/status";
   }
 
   function wanted() {

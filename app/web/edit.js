@@ -6,7 +6,8 @@
   var dirtyNote = document.getElementById("dirty");
   var status = document.getElementById("status");
 
-  var WINDOWS = [["normal", "Normal"], ["minimized", "Minimized"], ["maximized", "Maximized"]];
+  var ACTIONS = [["launch", "Launch program"], ["keys", "Send keys to running program"]];
+  var WINDOWS =[["normal", "Normal"], ["minimized", "Minimized"], ["maximized", "Maximized"]];
   var IF_RUNNING = [["focus", "Focus window"], ["new", "Start another"], ["nothing", "Do nothing"]];
 
   var SLOTS = 8;
@@ -33,6 +34,8 @@
       name: typeof item.name === "string" ? item.name : "",
       target: typeof item.target === "string" ? item.target : "",
       process: typeof item.process === "string" ? item.process : "",
+      action: pick(item.action, ACTIONS, "launch"),
+      keys: typeof item.keys === "string" ? item.keys : "",
       window: pick(item.window, WINDOWS, "normal"),
       ifRunning: pick(item.ifRunning, IF_RUNNING, "focus")
     };
@@ -47,6 +50,10 @@
     out.process = button.process;
     out.window = button.window;
     out.ifRunning = button.ifRunning;
+    if (button.action === "keys") {
+      out.action = "keys";
+      out.keys = button.keys;
+    }
     return out;
   }
 
@@ -191,7 +198,7 @@
     var icon;
     if (button.id) {
       icon = document.createElement("img");
-      icon.src = "/api/icon/" + encodeURIComponent(button.id) + "?t=" + iconStamp;
+      icon.src = "/Stream_Deck/api/icon/" + encodeURIComponent(button.id) + "?t=" + iconStamp;
     } else {
       icon = document.createElement("div");
       icon.classList.add("icon-ph");
@@ -210,11 +217,27 @@
       side.append(idLine);
     }
 
+    var actionSelect = makeSelect(button, "action", ACTIONS);
+    var keysField = makeField(button, "keys", "Keys",
+      makeInput(button, "keys", { placeholder: "win+shift+left" }), true,
+      "Sent only while the process is running. Modifiers ctrl, shift, alt, win plus one key");
+    var windowField = makeField(button, "window", "Window",
+      makeSelect(button, "window", WINDOWS), false);
+    var ifRunningField = makeField(button, "ifRunning", "If already running",
+      makeSelect(button, "ifRunning", IF_RUNNING), false);
+    function syncKindFields() {
+      keysField.hidden = button.action !== "keys";
+      windowField.hidden = ifRunningField.hidden = button.action === "keys";
+    }
+    actionSelect.addEventListener("change", syncKindFields);
+    syncKindFields();
+
     var fields = document.createElement("div");
     fields.className = "fields";
     fields.append(
       makeField(button, "name", "Name",
         makeInput(button, "name", { maxlength: "40" }), true),
+      makeField(button, "action", "Action", actionSelect, false),
       makeField(button, "target", "Target",
         makeInput(button, "target", {
           placeholder: "C:\\Program Files\\App\\App.exe or steam://open/main"
@@ -222,9 +245,9 @@
       makeField(button, "process", "Process",
         makeInput(button, "process", { placeholder: "auto from .exe path" }), true,
         "Process name used to check if the app is running; needed for URI targets"),
-      makeField(button, "window", "Window", makeSelect(button, "window", WINDOWS), false),
-      makeField(button, "ifRunning", "If already running",
-        makeSelect(button, "ifRunning", IF_RUNNING), false)
+      keysField,
+      windowField,
+      ifRunningField
     );
 
     var actions = document.createElement("div");
@@ -293,7 +316,7 @@
     var failed = function (message) {
       setStatus(message, "err");
     };
-    fetch("/api/buttons", {
+    fetch("/Stream_Deck/api/buttons", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ buttons: buttons.map(payloadOf) })
@@ -322,7 +345,7 @@
   }
 
   function load() {
-    fetch("/api/buttons", { cache: "no-store" })
+    fetch("/Stream_Deck/api/buttons", { cache: "no-store" })
       .then(function (res) {
         if (!res.ok) throw new Error("bad status");
         return res.json();

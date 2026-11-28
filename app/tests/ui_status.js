@@ -118,12 +118,12 @@ async function run(base, ctl) {
     const rec = record(page);
 
     // ---- 1. connect on the Deck tab, full state first
-    await page.goto(base + '/');
+    await page.goto(base + '/Stream_Deck/Start');
     await page.waitForSelector('.tile[data-id]');
     await until(() => rec.status().length > 0 && rec.status()[0].frames.length > 0, 'the first status frame');
     const first = JSON.parse(rec.status()[0].frames[0]);
     check('the Deck tab opens a websocket ending /ws/status',
-      rec.status().length === 1 && /^ws:\/\/[^/]+\/ws\/status$/.test(rec.status()[0].url),
+      rec.status().length === 1 && /^ws:\/\/[^/]+\/Stream_Deck\/ws\/status$/.test(rec.status()[0].url),
       JSON.stringify(rec.sockets.map((s) => s.url)));
     check('the first frame is the full state of every watched button',
       first.t === 'status' && JSON.stringify(Object.keys(first.running).sort()) ===

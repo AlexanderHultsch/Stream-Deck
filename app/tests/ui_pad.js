@@ -24,7 +24,7 @@ async function waitForServer(base, proc) {
   for (let i = 0; i < 100; i++) {
     if (proc.exitCode !== null) throw new Error('server exited early with code ' + proc.exitCode);
     try {
-      const res = await fetch(base + '/api/buttons');
+      const res = await fetch(base + '/Stream_Deck/api/buttons');
       if (res.ok) return;
     } catch (e) { /* not up yet */ }
     await sleep(100);
@@ -190,7 +190,7 @@ async function run(base) {
     const rec = record(page);
     const client = await context.newCDPSession(page);
     const f = fingers(client);
-    await page.goto(base + '/');
+    await page.goto(base + '/Stream_Deck/Start');
     await page.waitForSelector('.tile');
 
     let st = await tabState(page);
@@ -209,7 +209,7 @@ async function run(base) {
       JSON.stringify(st));
     await waitConnected(page);
     check('a websocket to /ws opens when Trackpad is shown and the chip says "Connected"',
-      rec.sockets.length === 1 && /^ws:\/\/[^/]+\/ws$/.test(rec.sockets[0].url) && (await chipText(page)) === 'Connected',
+      rec.sockets.length === 1 && /^ws:\/\/[^/]+\/Stream_Deck\/ws$/.test(rec.sockets[0].url) && (await chipText(page)) === 'Connected',
       JSON.stringify(rec.sockets));
     check('chip dot is green when connected',
       (await page.$eval('#chip', (el) => getComputedStyle(el, '::before').backgroundColor)) === 'rgb(46, 204, 113)');
@@ -512,7 +512,7 @@ async function run(base) {
     const landscape = await browser.newContext({ ...devices['iPhone 13 landscape'] });
     const lpage = await landscape.newPage();
     watch(lpage, problems);
-    await lpage.goto(base + '/');
+    await lpage.goto(base + '/Stream_Deck/Start');
     await lpage.waitForSelector('.tile');
     await lpage.waitForFunction(() => [...document.querySelectorAll('.tile img')].every((i) => i.complete));
     await layoutChecks(lpage, 'landscape', false);
@@ -530,7 +530,7 @@ async function run(base) {
       const fail = () => { throw new Error('storage blocked'); };
       Object.defineProperty(window, 'localStorage', { get: fail });
     });
-    await npage.goto(base + '/');
+    await npage.goto(base + '/Stream_Deck/Start');
     await npage.waitForSelector('.tile');
     await npage.click('#tab-pad');
     await waitConnected(npage);
