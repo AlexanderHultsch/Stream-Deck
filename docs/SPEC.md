@@ -8,12 +8,12 @@ A minimal Stream Deck for the iPhone. A tiny Python server on a Windows PC serve
 - A deck of 8 configurable slots, in the shipped racing deck **AC EVO, SimHub, Simagic, Steam, Discord** plus a keys button "AC EVO left", each with its logo, plus a **Trackpad tab** that turns the phone into a mouse and keyboard for the PC.
 
 ## Non-goals (v1)
-Multiple pages or folders, multi-step macros (single key combinations are in scope as keys buttons, see "Buttons"), auto-start with Windows, a firewall or QR helper, run-as-admin, remote access outside the home network, login or PIN. The trackpad and keyboard are in scope (see "Trackpad tab"), still without any login: any device on the Wi-Fi can control the PC.
+Multiple pages or folders, multi-step macros (single key combinations are in scope as keys buttons, see "Buttons"), auto-start with Windows, a firewall or QR helper, remote access outside the home network, login or PIN. The trackpad and keyboard are in scope (see "Trackpad tab"), still without any login: any device on the Wi-Fi can control the PC.
 
 ## Architecture
 | Part | Decision |
 |---|---|
-| Server | Python 3, **standard library only**, single file `app/server.py` (`http.server`). Started by `start.bat`. Serves page files only from `app/web/`. |
+| Server | Python 3, **standard library only**, single file `app/server.py` (`http.server`). Started by `start.bat`, which runs it as administrator (UAC prompt). Serves page files only from `app/web/`. |
 | Client | Static `app/web/index.html` + vanilla JS + CSS. No framework, no bundler. |
 | Network | Home Wi-Fi only. iPhone opens `http://<PC-IP>:<PORT>/Stream_Deck/Start` in Safari. No auth. |
 | Config | `app/buttons.json` next to the server. Edited through the PC-side editor. Read on every page load. |
@@ -53,7 +53,7 @@ Each button object in `buttons.json`:
 
 Keys buttons: `process` is required (derived from `target` if empty); `target` is optional and only used for the icon. Combo grammar: modifiers `ctrl`, `shift`, `alt`, `win` (each at most once), then exactly one key: `left` `right` `up` `down`, `enter`, `tab`, `esc`, `space`, `a`-`z`, `0`-`9`, `f1`-`f12`. Case-insensitive, stored normalised like `win+shift+left`. Launch buttons have no `action` or `keys` fields.
 
-Shipped deck (`app/buttons.json`, the owner's racing deck): 1 AC EVO (`AssettoCorsaEVO.exe`), 2 SimHub, 3 Simagic (`simdaemon.exe`), 4 Steam (`steam.exe` path), 5 Discord (`...\AppData\Local\Discord\Discord.exe`, the Squirrel launcher stub; the running process is also `Discord.exe`), 6 "AC EVO left" (keys button, process `AssettoCorsaEVO.exe`, keys `win+shift+left`), slots 7 and 8 empty.
+Shipped deck (`app/buttons.json`, the owner's racing deck): 1 AC EVO (`steam://rungameid/3058630` via Steam, process `AssettoCorsaEVO.exe`), 2 SimHub, 3 Simagic (`simdaemon.exe`), 4 Steam (`steam.exe` path), 5 Discord (`...\AppData\Local\Discord\Discord.exe`, the Squirrel launcher stub; the running process is also `Discord.exe`), 6 "AC EVO left" (keys button, process `AssettoCorsaEVO.exe`, keys `win+shift+left`), slots 7 and 8 empty.
 
 `DEFAULT_BUTTONS` in `server.py` is used only when `buttons.json` is missing, and is unchanged:
 - Steam: `steam://open/main`.
@@ -109,7 +109,7 @@ The server never replies on this socket. Windows ignores injected input for elev
 
 ## Launch behavior (Windows)
 1. `POST /Stream_Deck/api/press/<id>` runs the button's action.
-2. Process running and `ifRunning = focus`: bring its window to the front with Win32 through `ctypes`. Restore it first if minimized.
+2. Process running and `ifRunning = focus`: bring its window to the front with Win32 through `ctypes`. Restore it first if minimized. If the process has no visible, titled window, look at the processes it started (children, grandchildren, ... via parent PIDs from the same Toolhelp32 list) and focus the first visible window found there. Keys buttons also accept a foreground window owned by such a child. No config field.
 3. Not running, or `launch another`: start it via `os.startfile` for URIs, or `subprocess` with `STARTUPINFO.wShowWindow` for the window state.
 4. `nothing`: return a "skipped" result.
 5. The response is `{ok, message}` for the toast.
@@ -120,7 +120,9 @@ Keys buttons (`action` = `keys`) skip steps 2 to 4:
 - No window found or it cannot be brought to the front: an error, and no keys are sent.
 - Win+Shift+Left moves the foreground window one monitor to the left and wraps around, so "AC EVO left" with the game already on the left screen moves it to the right screen. A game in exclusive fullscreen may not move. Injected input does not reach elevated windows unless the server runs as administrator.
 
-Known caveat: Steam and Discord live in the tray and keep no normal window. "Focus" can fail there, so the fallback is to re-run the URI or exe, which raises the existing window.
+Elevation: `start.bat` runs the server as administrator because Simagic's `simdaemon.exe` requires it (non-elevated launch fails with WinError 740). Programs the deck starts inherit admin rights (Steam, Discord, games from an elevated Steam), and injected input reaches elevated windows. Anyone on the Wi-Fi therefore controls an admin-level process; `python app/server.py` runs without admin. The Window option does not apply to URI targets such as the AC EVO Steam URI.
+
+Known caveat: Steam and Discord live in the tray and keep no normal window. "Focus" can fail there, so the fallback is to re-run the URI or exe, which raises the existing window. The child fallback covers daemon-plus-window setups: Simagic's `simdaemon.exe` has no window, but its child `simpro3.exe` owns "SimPro Manager". If only the daemon runs (the window app is closed completely), there is nothing to focus and the target is started again. A recycled parent PID can rarely match an unrelated process; descendants are searched only after the watched process itself has no window.
 
 ## Icons / logos
 - The server extracts the icon from each target exe through `ctypes`: `PrivateExtractIconsW` at 256 px, falling back to `ExtractIconExW`. URI targets resolve the exe via the registry (`HKCR\<scheme>\shell\open\command`). The result is converted to PNG with a stdlib encoder and cached in `app/cache/`, keyed by id and a hash of the target.

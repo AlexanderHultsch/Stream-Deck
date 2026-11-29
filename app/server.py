@@ -283,12 +283,32 @@ def show_command(window):
     return SHOW_COMMANDS.get(window, 1)
 
 
+def descendant_pids(tree, roots):
+    children = {}
+    for name, pid, parent in tree:
+        if pid != parent:
+            children.setdefault(parent, []).append(pid)
+    seen = set(roots)
+    found = set()
+    pending = list(roots)
+    while pending:
+        for child in children.get(pending.pop(), ()):
+            if child not in seen:
+                seen.add(child)
+                found.add(child)
+                pending.append(child)
+    return found
+
+
 class DryRunProcessSource:
     def __init__(self):
         self.processes = []
 
     def snapshot(self):
         return list(self.processes)
+
+    def snapshot_tree(self):
+        return [(name, pid, 0) for name, pid in self.processes]
 
 
 class WindowsProcessSource:
@@ -327,6 +347,9 @@ class WindowsProcessSource:
             return self.api
 
     def snapshot(self):
+        return [(name, pid) for name, pid, parent in self.snapshot_tree()]
+
+    def snapshot_tree(self):
         import ctypes
         kernel32, entry_type = self.load()
         handle = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
@@ -340,7 +363,7 @@ class WindowsProcessSource:
             found = kernel32.Process32FirstW(handle, pointer)
             while found:
                 name = bytes(entry.szExeFile).decode("utf-16-le", "replace").split("\x00")[0]
-                result.append((name.lower(), entry.th32ProcessID))
+                result.append((name.lower(), entry.th32ProcessID, entry.th32ParentProcessID))
                 found = kernel32.Process32NextW(handle, pointer)
             return result
         finally:
@@ -478,6 +501,18 @@ class WindowsPlatform:
     def is_running(self, process):
         return bool(self.pids(process))
 
+    def window_pid_groups(self, process):
+        tree = self.source.snapshot_tree()
+        wanted = process.lower()
+        pids = {pid for name, pid, parent in tree if name == wanted}
+        if not pids:
+            return []
+        groups = [pids]
+        descendants = descendant_pids(tree, pids)
+        if descendants:
+            groups.append(descendants)
+        return groups
+
     def find_window(self, user32, pids):
         import ctypes
         from ctypes import wintypes
@@ -501,8 +536,8 @@ class WindowsPlatform:
     def focus(self, process):
         import ctypes
         from ctypes import wintypes
-        pids = self.pids(process)
-        if not pids:
+        groups = self.window_pid_groups(process)
+        if not groups:
             return False
         user32 = ctypes.WinDLL("user32")
         user32.IsWindowVisible.argtypes = [wintypes.HWND]
@@ -520,7 +555,11 @@ class WindowsPlatform:
         user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD,
                                        ctypes.c_size_t]
         user32.keybd_event.restype = None
-        hwnd = self.find_window(user32, pids)
+        hwnd = None
+        for group in groups:
+            hwnd = self.find_window(user32, group)
+            if hwnd is not None:
+                break
         if hwnd is None:
             return False
         if user32.IsIconic(hwnd):
@@ -533,8 +572,8 @@ class WindowsPlatform:
     def foreground_is(self, process):
         import ctypes
         from ctypes import wintypes
-        pids = self.pids(process)
-        if not pids:
+        groups = self.window_pid_groups(process)
+        if not groups:
             return False
         user32 = ctypes.WinDLL("user32")
         user32.GetForegroundWindow.argtypes = []
@@ -546,7 +585,7 @@ class WindowsPlatform:
             return False
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        return pid.value in pids
+        return any(pid.value in group for group in groups)
 
     def launch(self, target, window):
         if is_uri(target) or not target.lower().endswith(".exe"):

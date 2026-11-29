@@ -4,7 +4,7 @@
     {
       "id": "acevo",
       "name": "AC EVO",
-      "target": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Assetto Corsa EVO\\AssettoCorsaEVO.exe",
+      "target": "steam://rungameid/3058630",
       "process": "AssettoCorsaEVO.exe",
       "window": "normal",
       "ifRunning": "focus"

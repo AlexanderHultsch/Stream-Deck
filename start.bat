@@ -1,4 +1,21 @@
 @echo off
+fltmc >nul 2>nul
+if not errorlevel 1 goto admin
+echo Requesting administrator rights...
+if "%~1"=="" goto elevate_noargs
+powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -ArgumentList '%*' -Verb RunAs"
+goto elevated
+:elevate_noargs
+powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+:elevated
+if errorlevel 1 goto denied
+exit /b
+:denied
+echo Administrator rights were not granted. The Stream Deck server was not started.
+pause
+exit /b
+
+:admin
 cd /d "%~dp0"
 where py >nul 2>nul
 if not errorlevel 1 goto usepy

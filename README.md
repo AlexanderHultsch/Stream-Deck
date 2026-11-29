@@ -7,7 +7,7 @@ A phone "Stream Deck". A tiny Python server on your Windows PC serves a dark pag
 - iPhone on the same Wi-Fi as the PC.
 
 ## Run
-Double-click `start.bat`. It runs `app\server.py` and prints three URLs:
+Double-click `start.bat`. It first asks Windows for administrator rights (UAC prompt), because Simagic's `simdaemon.exe` requires them; the server then starts in a new elevated console window, runs `app\server.py` and prints three URLs. If you decline the prompt, nothing is started. `python app/server.py` runs without administrator rights.
 
 ```
 Stream Deck running
@@ -74,7 +74,7 @@ Open http://localhost:8765/Stream_Deck/edit **on the PC**. The editor and saving
 - **Window**: normal / minimized / maximized. Applies to `.exe` targets only, ignored for URIs. Hidden for keys buttons.
 - **If already running**: Focus window / Start another / Do nothing. Hidden for keys buttons.
 
-The shipped `app/buttons.json` is the owner's racing deck: 1 AC EVO (`AssettoCorsaEVO.exe`), 2 SimHub, 3 Simagic (`simdaemon.exe`), 4 Steam (`steam.exe` path), 5 Discord (`C:\Users\alexa\AppData\Local\Discord\Discord.exe`, the Squirrel launcher stub; the running process is also `Discord.exe`), 6 "AC EVO left" (a keys button), slots 7 and 8 empty. Adjust the paths if yours are different. `DEFAULT_BUTTONS` in `app/server.py` (Steam URI, Discord URI, SimHub, SimMotion) is only used when `app/buttons.json` is missing.
+The shipped `app/buttons.json` is the owner's racing deck: 1 AC EVO (`steam://rungameid/3058630`, process `AssettoCorsaEVO.exe`; launching the exe directly gives Steam's "user has not permission to run this product" error), 2 SimHub, 3 Simagic (`simdaemon.exe`), 4 Steam (`steam.exe` path), 5 Discord (`C:\Users\alexa\AppData\Local\Discord\Discord.exe`, the Squirrel launcher stub; the running process is also `Discord.exe`), 6 "AC EVO left" (a keys button), slots 7 and 8 empty. Adjust the paths if yours are different. `DEFAULT_BUTTONS` in `app/server.py` (Steam URI, Discord URI, SimHub, SimMotion) is only used when `app/buttons.json` is missing.
 
 ## Keys buttons (special commands)
 A button with `"action": "keys"` and `"keys": "<combo>"` sends a key combination to a running program instead of launching it. "AC EVO left" is the example: process `AssettoCorsaEVO.exe`, keys `win+shift+left`.
@@ -84,7 +84,7 @@ A button with `"action": "keys"` and `"keys": "<combo>"` sends a key combination
 - If no window is found or it cannot be brought to the front, the result is an error and no keys are sent.
 - Combo: modifiers `ctrl`, `shift`, `alt`, `win` (each at most once), then exactly one key: `left` `right` `up` `down`, `enter`, `tab`, `esc`, `space`, `a`-`z`, `0`-`9`, `f1`-`f12`. Case-insensitive, stored normalised like `win+shift+left`. The editor rejects anything else with "keys must be like win+shift+left".
 
-Caveats: Win+Shift+Left moves the foreground window one monitor to the left and wraps around, so pressing "AC EVO left" when the game is already on the left screen moves it to the right screen. It moves windowed and borderless windows; a game in exclusive fullscreen may not move. Injected input does not reach elevated windows unless the server runs as administrator (see Security).
+Caveats: Win+Shift+Left moves the foreground window one monitor to the left and wraps around, so pressing "AC EVO left" when the game is already on the left screen moves it to the right screen. It moves windowed and borderless windows; a game in exclusive fullscreen may not move. Injected input does not reach elevated windows unless the server runs as administrator, which `start.bat` does (see Security).
 
 ## Logos
 Logos are extracted automatically from the installed exe. URI targets are resolved through the registry handler of the URI scheme. To use another image, put `app/logos/<id>.png` or `app/logos/<id>.svg` in place; the id is shown in the editor. Extracted icons are cached in `app/cache/`, keyed by the target. `AssettoCorsaEVO.exe` contains no icon resource, so `app/logos/acevo.png` was made from the game's own `evo.ico` (128 px source, upscaled to 256), and `app/logos/acevo-left.svg` is an original two-monitors-with-left-arrow icon for the keys button. Steam, Discord, SimHub and Simagic icons are extracted from their exes.
@@ -92,10 +92,12 @@ Logos are extracted automatically from the installed exe. URI targets are resolv
 ## Security
 There is no login, by design. Anyone on your Wi-Fi can tap the buttons, and with the trackpad **any device on the same Wi-Fi can move the mouse and type on the PC**. Keep the PC on a network you trust. The Origin check on the trackpad connection only stops other websites from reaching it; it does not stop another device that opens the page. Editing and saving are refused for any non-local client.
 
-Windows ignores injected mouse and keyboard input for elevated (administrator) windows, for example a program started as administrator or the UAC prompt. To control those, start the server as administrator (right-click `start.bat`, Run as administrator).
+`start.bat` runs the server as administrator, so **any device on the Wi-Fi now controls an admin-level process** through the deck and the trackpad, still with no login. Programs the deck starts inherit administrator rights: Simagic needs it, but Steam or Discord started by the deck (when they are not already running) also run as admin, and games launched by an elevated Steam inherit it. Injected mouse and keyboard input now also reaches elevated windows; the UAC secure desktop is still out of reach.
 
 ## How "focus" works and its limits
 If the app's process is running, the server looks for its visible window and brings it to the front (restoring it if minimized). Steam and Discord are tray apps and often have no visible window; if none is found, the target is started again, which raises the app.
+
+If the watched process itself has no visible, titled window, the server then looks at the processes it started (children, grandchildren, ...) and focuses the first visible window found there. Example: Simagic's `simdaemon.exe` has no window; the "SimPro Manager" window belongs to `simpro3.exe`, which the daemon starts, so the Simagic tile focuses it. Keys buttons also accept a foreground window owned by such a child. Limits: if only the daemon runs (the window app is closed completely), there is no window to focus and the target is started again. Process trees come from parent PIDs; a recycled parent PID can rarely match an unrelated process, which is why descendants are searched only after the watched process has no window.
 
 ## Tests
 ```
@@ -106,7 +108,7 @@ node app/tests/ui_pad.js
 node app/tests/ui_status.js
 ```
 
-The unit tests (311, all pass on Windows) always use dry-run backends, so they never launch apps or send input. On this PC `python3` does not exist; use `python` or `py`. The four `.js` tests need Node and the `playwright` package with Chromium. They run a server on a free port; `ui_edit.js` works on a temp copy. They were updated for the new paths but not run yet, and they spawn `python3`; `ui_smoke.js`, `ui_edit.js` and `ui_pad.js` start the real `server.py`, which on Windows uses the real launcher and input backends.
+The unit tests (325, all pass on Windows) always use dry-run backends, so they never launch apps or send input. On this PC `python3` does not exist; use `python` or `py`. The four `.js` tests need Node and the `playwright` package with Chromium. They run a server on a free port; `ui_edit.js` works on a temp copy. They were updated for the new paths but not run yet, and they spawn `python3`; `ui_smoke.js`, `ui_edit.js` and `ui_pad.js` start the real `server.py`, which on Windows uses the real launcher and input backends.
 
 ## File layout
 ```
@@ -126,8 +128,10 @@ The server serves page files only from `app/web/`; a file outside `web/` or not 
 ## Windows verification checklist (partly verified 2026-11-27)
 Verified on 2026-11-27 on the owner's PC (two 2560x1440 screens): the server starts with `python app/server.py`, the deck page renders with real icons, Steam shows the green running dot, the Trackpad tab connects, the editor loads and saves, and a keys button moved a Notepad window to the left screen. Ticked items are verified; the rest has not been run.
 
-- [ ] `start.bat` starts the server and prints the PC, Phone and Editor URLs
+- [x] `start.bat` asks for administrator rights, then starts the server and prints the PC, Phone and Editor URLs
 - [ ] The iPhone can open the Phone URL (firewall)
+- [x] AC EVO tile starts the game through Steam without a permission error
+- [x] Simagic tile starts simdaemon.exe (server running as administrator)
 - [ ] Steam tile starts/raises Steam
 - [ ] Discord tile starts/raises Discord (tray fallback)
 - [ ] SimHub tile starts SimHub, a second tap focuses/restores it, including when minimized

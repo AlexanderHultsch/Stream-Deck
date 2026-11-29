@@ -93,6 +93,13 @@ class DryRunProcessSourceTest(unittest.TestCase):
         self.assertEqual(first, [("a.exe", 1), ("b.exe", 2)])
         self.assertEqual(source.snapshot(), [("a.exe", 1), ("c.exe", 3)])
 
+    def test_snapshot_tree_adds_zero_parents(self):
+        source = server.DryRunProcessSource()
+        self.assertEqual(source.snapshot_tree(), [])
+        source.processes = [("a.exe", 1), ("b.exe", 2)]
+        self.assertEqual(source.snapshot_tree(), [("a.exe", 1, 0), ("b.exe", 2, 0)])
+        self.assertEqual(source.snapshot(), [("a.exe", 1), ("b.exe", 2)])
+
     def test_default_process_source_on_this_system(self):
         if sys.platform != "win32":
             self.assertIsInstance(server.default_process_source(), server.DryRunProcessSource)
@@ -115,8 +122,9 @@ class FakeToolhelp:
 
     def fill(self, pointer):
         entry = pointer.contents
-        name, pid = self.entries[self.index]
+        name, pid, *rest = self.entries[self.index]
         entry.th32ProcessID = pid
+        entry.th32ParentProcessID = rest[0] if rest else 0
         data = (name + "\0").encode("utf-16-le")
         ctypes.memmove(ctypes.addressof(entry.szExeFile), data, len(data))
 
@@ -218,6 +226,20 @@ class WindowsProcessSourceTest(unittest.TestCase):
             self.assertEqual(fake.closed, [])
             self.assertEqual(fake.sizes, [])
 
+    def test_snapshot_tree_returns_parent_pids(self):
+        source, fake = self.make(entries=[("System", 4, 0), ("SimDaemon.exe", 21892, 100),
+                                          ("SimPro3.exe", 13796, 21892)])
+        with mock.patch.object(ctypes, "WinError", fake_win_error, create=True), \
+                mock.patch.object(ctypes, "get_last_error", lambda: 5, create=True):
+            tree = source.snapshot_tree()
+        self.assertEqual(tree, [("system", 4, 0), ("simdaemon.exe", 21892, 100),
+                                ("simpro3.exe", 13796, 21892)])
+        self.assertEqual(fake.closed, [0x1234])
+
+    def test_snapshot_stays_two_tuples_with_parents_present(self):
+        source, fake = self.make(entries=[("a.exe", 1, 9), ("b.exe", 2, 1)])
+        self.assertEqual(self.snapshot_with_errors(source), [("a.exe", 1), ("b.exe", 2)])
+
     def test_repeated_snapshots_use_fresh_handles(self):
         source, fake = self.make(entries=[("a.exe", 1)])
         self.snapshot_with_errors(source)
@@ -226,7 +248,71 @@ class WindowsProcessSourceTest(unittest.TestCase):
         self.assertEqual(fake.closed, [0x1234, 0x1234])
 
 
+class DescendantPidsTest(unittest.TestCase):
+    TREE = [("root.exe", 1, 0), ("child.exe", 2, 1), ("child.exe", 3, 1),
+            ("grand.exe", 4, 2), ("great.exe", 5, 4), ("sibling.exe", 6, 0),
+            ("other.exe", 7, 6)]
+
+    def test_direct_children(self):
+        self.assertEqual(server.descendant_pids(self.TREE, {6}), {7})
+
+    def test_grandchildren_and_deeper(self):
+        self.assertEqual(server.descendant_pids(self.TREE, {1}), {2, 3, 4, 5})
+
+    def test_siblings_and_unrelated_excluded(self):
+        found = server.descendant_pids(self.TREE, {2})
+        self.assertEqual(found, {4, 5})
+        self.assertNotIn(3, found)
+        self.assertNotIn(6, found)
+        self.assertNotIn(7, found)
+
+    def test_roots_excluded(self):
+        self.assertEqual(server.descendant_pids(self.TREE, {1, 2}), {3, 4, 5})
+
+    def test_cycle_terminates(self):
+        tree = [("a.exe", 1, 2), ("b.exe", 2, 1), ("c.exe", 3, 2)]
+        self.assertEqual(server.descendant_pids(tree, {1}), {2, 3})
+
+    def test_self_parent_ignored(self):
+        tree = [("a.exe", 1, 1), ("b.exe", 2, 2), ("c.exe", 3, 1)]
+        self.assertEqual(server.descendant_pids(tree, {1}), {3})
+        self.assertEqual(server.descendant_pids(tree, {2}), set())
+
+    def test_empty_roots(self):
+        self.assertEqual(server.descendant_pids(self.TREE, set()), set())
+
+    def test_empty_tree(self):
+        self.assertEqual(server.descendant_pids([], {1}), set())
+
+
+class FakeTreeSource:
+    def __init__(self, tree):
+        self.tree = tree
+        self.calls = 0
+
+    def snapshot_tree(self):
+        self.calls += 1
+        return list(self.tree)
+
+
 class WindowsPlatformTest(unittest.TestCase):
+    def test_window_pid_groups_for_daemon_with_windowed_child(self):
+        source = FakeTreeSource([("system", 4, 0), ("simdaemon.exe", 21892, 5000),
+                                 ("simpro3.exe", 13796, 21892), ("simpro3.exe", 14408, 13796),
+                                 ("simpro3.exe", 10904, 13796), ("other.exe", 99, 4)])
+        platform = server.WindowsPlatform(source)
+        self.assertEqual(platform.window_pid_groups("SimDaemon.exe"),
+                         [{21892}, {13796, 14408, 10904}])
+        self.assertEqual(source.calls, 1)
+
+    def test_window_pid_groups_without_children(self):
+        source = FakeTreeSource([("app.exe", 42, 1), ("other.exe", 43, 1)])
+        self.assertEqual(server.WindowsPlatform(source).window_pid_groups("app.exe"), [{42}])
+
+    def test_window_pid_groups_for_unknown_process(self):
+        source = FakeTreeSource([("app.exe", 42, 1)])
+        self.assertEqual(server.WindowsPlatform(source).window_pid_groups("missing.exe"), [])
+
     def test_no_tasklist_left(self):
         self.assertNotIn("tasklist", inspect.getsource(server))
         self.assertFalse(hasattr(server, "parse_tasklist"))
